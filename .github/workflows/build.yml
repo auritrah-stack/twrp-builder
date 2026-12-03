@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       DEVICE_TREE_URL:
-        description: "Device tree repo (leave empty = this repo)"
+        description: "Device tree repo"
         required: false
-        default: ""
+        default: "https://github.com/auritrah-stack/bhj"
       DEVICE_TREE_BRANCH:
         description: "Device tree branch (leave empty = default branch)"
         required: false
@@ -70,7 +70,7 @@ jobs:
         run: |
           URL="${{ github.event.inputs.DEVICE_TREE_URL }}"
           BRANCH="${{ github.event.inputs.DEVICE_TREE_BRANCH }}"
-          [ -z "$URL" ] && URL="${{ github.server_url }}/${{ github.repository }}"
+          [ -z "$URL" ] && URL="https://github.com/auritrah-stack/bhj"
           if [ -n "$BRANCH" ]; then
             git clone --depth=1 -b "$BRANCH" "$URL" ~/twrp/device/${VENDOR}/${DEVICE}
           else
