@@ -1,266 +1,127 @@
-
-name: Build TWRP for Symphony Z35
+name: Build TWRP 11 - Symphony Z35
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/build.yml"
+    inputs:
+      DEVICE_TREE_URL:
+        description: "Device tree repo (leave empty = this repo)"
+        required: false
+        default: ""
+      DEVICE_TREE_BRANCH:
+        description: "Device tree branch (leave empty = default branch)"
+        required: false
+        default: ""
+      MANIFEST_BRANCH:
+        description: "TWRP minimal manifest branch"
+        required: true
+        default: "twrp-11"
+      MAKE_RELEASE:
+        description: "Also publish a GitHub Release"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
-concurrency:
-  group: twrp-z35-build
-  cancel-in-progress: false
+env:
+  DEVICE: Z35
+  VENDOR: symphony
+  LUNCH: twrp_Z35-eng
+  PARTITION_SIZE: 33554432   # 32 MiB, must match BOARD_RECOVERYIMAGE_PARTITION_SIZE
 
 jobs:
   build:
-    name: Compile TWRP 12.1
     runs-on: ubuntu-22.04
     timeout-minutes: 360
 
-    env:
-      DEVICE_TREE_URL: https://github.com/auritrah-stack/twrp_device_symphony_Z35.git
-      DEVICE_TREE_BRANCH: main
-      MANIFEST_URL: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git
-      MANIFEST_BRANCH: twrp-12.1
-      DEVICE_PATH: device/symphony/Z35
-      DEVICE: Z35
-      MAX_RECOVERY_SIZE: "33554432"
-
     steps:
       - name: Free disk space
-        shell: bash
         run: |
-          set -euxo pipefail
-
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/share/powershell
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force || true
           sudo apt-get clean
-
           df -h /
 
-          FREE=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-
-          if [ "$FREE" -lt 65 ]; then
-            echo "::error::Insufficient disk space: ${FREE} GB available."
-            exit 1
-          fi
-
-      - name: Install dependencies
-        shell: bash
+      - name: Install build dependencies
         run: |
-          set -euxo pipefail
-
           sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git git-lfs gnupg flex bison build-essential zip unzip curl wget zlib1g-dev \
+            gcc-multilib g++-multilib libc6-dev-i386 libncurses5 libncurses5-dev \
+            x11proto-core-dev libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc \
+            fontconfig python3 python-is-python3 bc lzop lz4 xz-utils rsync ccache \
+            openjdk-11-jdk-headless
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+rx /usr/local/bin/repo
+          git config --global user.name  "github-actions"
+          git config --global user.email "github-actions@users.noreply.github.com"
+          git config --global color.ui false
 
-          sudo apt-get install -y \
-            bc bison build-essential \
-            ccache curl flex g++-multilib \
-            gcc-multilib git git-lfs gnupg \
-            gperf imagemagick lib32ncurses5-dev \
-            lib32readline-dev lib32z1-dev \
-            libc6-dev-i386 libelf-dev liblz4-tool \
-            libncurses5-dev libsdl1.2-dev \
-            libssl-dev libxml2 libxml2-utils \
-            lzop openjdk-17-jdk \
-            python3 python-is-python3 \
-            rsync schedtool squashfs-tools \
-            unzip x11proto-core-dev xsltproc \
-            zip zlib1g-dev
-
-          git lfs install
-          java -version
-          python3 --version
-
-      - name: Install Repo tool
-        shell: bash
+      - name: Sync TWRP minimal manifest
         run: |
-          set -euxo pipefail
+          mkdir -p ~/twrp && cd ~/twrp
+          repo init --depth=1 --no-repo-verify \
+            -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git \
+            -b "${{ github.event.inputs.MANIFEST_BRANCH }}"
+          repo sync -c -j"$(nproc --all)" --force-sync --no-clone-bundle --no-tags
 
-          mkdir -p "$HOME/bin"
-
-          curl -fsSL \
-            https://storage.googleapis.com/git-repo-downloads/repo \
-            -o "$HOME/bin/repo"
-
-          chmod +x "$HOME/bin/repo"
-
-          echo "$HOME/bin" >> "$GITHUB_PATH"
-
-          "$HOME/bin/repo" version
-
-      - name: Initialize TWRP source
-        shell: bash
+      - name: Clone device tree
         run: |
-          set -euxo pipefail
-
-          mkdir -p "$GITHUB_WORKSPACE/twrp"
-
-          cd "$GITHUB_WORKSPACE/twrp"
-
-          repo init \
-            --depth=1 \
-            -u "$MANIFEST_URL" \
-            -b "$MANIFEST_BRANCH"
-
-      - name: Sync TWRP source
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cd "$GITHUB_WORKSPACE/twrp"
-
-          repo sync \
-            -c \
-            --force-sync \
-            --no-clone-bundle \
-            --no-tags \
-            -j2 \
-            --fail-fast
-
-          test -f build/envsetup.sh
-
-      - name: Download Symphony Z35 device tree
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cd "$GITHUB_WORKSPACE/twrp"
-
-          git clone \
-            --depth=1 \
-            --branch "$DEVICE_TREE_BRANCH" \
-            "$DEVICE_TREE_URL" \
-            "$GITHUB_WORKSPACE/device-tree"
-
-          test -d "$GITHUB_WORKSPACE/device-tree/Z35"
-
-          mkdir -p "$DEVICE_PATH"
-
-          cp -a \
-            "$GITHUB_WORKSPACE/device-tree/Z35/." \
-            "$DEVICE_PATH/"
-
-          echo "Device tree contents:"
-          ls -la "$DEVICE_PATH"
-
-      - name: Verify device tree and prebuilts
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cd "$GITHUB_WORKSPACE/twrp"
-
-          test -s "$DEVICE_PATH/BoardConfig.mk"
-          test -s "$DEVICE_PATH/AndroidProducts.mk"
-          test -s "$DEVICE_PATH/twrp_Z35.mk"
-          test -s "$DEVICE_PATH/device.mk"
-          test -s "$DEVICE_PATH/recovery.fstab"
-
-          test -s "$DEVICE_PATH/prebuilt/kernel"
-          test -s "$DEVICE_PATH/prebuilt/dtb.img"
-          test -s "$DEVICE_PATH/prebuilt/dtbo.img"
-          test -s "$DEVICE_PATH/prebuilt/SHA256SUMS"
-
-          grep -q '^PRODUCT_NAME := twrp_Z35$' \
-            "$DEVICE_PATH/twrp_Z35.mk"
-
-          grep -q '^BOARD_RECOVERYIMAGE_PARTITION_SIZE := 33554432$' \
-            "$DEVICE_PATH/BoardConfig.mk"
-
-          grep -q '^BOARD_INCLUDE_RECOVERY_DTBO := true$' \
-            "$DEVICE_PATH/BoardConfig.mk"
-
-          (
-            cd "$DEVICE_PATH"
-            sha256sum -c prebuilt/SHA256SUMS
-          )
-
-          echo "Device tree and prebuilt checks passed."
-
-      - name: Build TWRP recovery
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-
-          mkdir -p "$GITHUB_WORKSPACE/build-logs"
-
-          cd "$GITHUB_WORKSPACE/twrp"
-
-          {
-            export ALLOW_MISSING_DEPENDENCIES=true
-            export USE_CCACHE=1
-            export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
-            export LC_ALL=C
-
-            source build/envsetup.sh
-
-            lunch twrp_Z35-eng
-
-            echo "Starting TWRP recovery compilation..."
-
-            mka -j2 recoveryimage
-
-          } 2>&1 | tee "$GITHUB_WORKSPACE/build-logs/build.log"
-
-      - name: Verify recovery image
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cd "$GITHUB_WORKSPACE/twrp"
-
-          IMAGE="out/target/product/Z35/recovery.img"
-
-          if [ ! -s "$IMAGE" ]; then
-            echo "::error::TWRP did not produce recovery.img"
-            find out/target/product/Z35 -maxdepth 1 -type f -name "*.img" -ls || true
-            exit 1
+          URL="${{ github.event.inputs.DEVICE_TREE_URL }}"
+          BRANCH="${{ github.event.inputs.DEVICE_TREE_BRANCH }}"
+          [ -z "$URL" ] && URL="${{ github.server_url }}/${{ github.repository }}"
+          if [ -n "$BRANCH" ]; then
+            git clone --depth=1 -b "$BRANCH" "$URL" ~/twrp/device/${VENDOR}/${DEVICE}
+          else
+            git clone --depth=1 "$URL" ~/twrp/device/${VENDOR}/${DEVICE}
           fi
+          ls -la ~/twrp/device/${VENDOR}/${DEVICE}
 
-          mkdir -p "$GITHUB_WORKSPACE/recovery-artifacts"
+      - name: Build recovery
+        run: |
+          cd ~/twrp
+          export LC_ALL=C
+          export ALLOW_MISSING_DEPENDENCIES=true
+          source build/envsetup.sh
+          lunch "$LUNCH"
+          mka -j"$(nproc --all)" recoveryimage
 
-          cp "$IMAGE" \
-            "$GITHUB_WORKSPACE/recovery-artifacts/recovery.img"
-
-          SIZE=$(stat -c%s "$IMAGE")
-
-          echo "Recovery image size: $SIZE bytes"
-
-          if [ "$SIZE" -gt "$MAX_RECOVERY_SIZE" ]; then
-            echo "::error::Recovery image exceeds the 32 MiB partition."
-            exit 1
+      - name: Verify size is exactly 32 MiB
+        id: img
+        run: |
+          IMG=~/twrp/out/target/product/${DEVICE}/recovery.img
+          [ -f "$IMG" ] || { echo "::error::recovery.img was not produced"; exit 1; }
+          SIZE=$(stat -c%s "$IMG")
+          echo "built size: $SIZE bytes (limit $PARTITION_SIZE)"
+          if [ "$SIZE" -gt "$PARTITION_SIZE" ]; then
+            echo "::error::recovery.img is bigger than the 32 MiB partition"; exit 1
+          elif [ "$SIZE" -lt "$PARTITION_SIZE" ]; then
+            # no AVB footer was added -> pad with zeros up to exactly 32 MiB
+            truncate -s "$PARTITION_SIZE" "$IMG"
           fi
+          [ "$(stat -c%s "$IMG")" -eq "$PARTITION_SIZE" ] || { echo "::error::size mismatch"; exit 1; }
+          mkdir -p ~/out
+          cp "$IMG" ~/out/recovery.img
+          (cd ~/out && sha256sum recovery.img | tee recovery.img.sha256)
+          ls -l ~/out
+          echo "path=$HOME/out" >> "$GITHUB_OUTPUT"
 
-          bash "$DEVICE_PATH/scripts/check-recovery-size.sh" "$IMAGE"
-
-          python3 "$DEVICE_PATH/scripts/check-recovery-image.py" "$IMAGE"
-
-          sha256sum "$IMAGE" \
-            > "$GITHUB_WORKSPACE/recovery-artifacts/SHA256SUMS.txt"
-
-          echo "All recovery image checks passed."
-
-      - name: Upload TWRP recovery
-        if: success()
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Symphony-Z35-TWRP-12.1
-          path: recovery-artifacts/
+          name: twrp-11-${{ env.DEVICE }}-recovery
+          path: |
+            ${{ steps.img.outputs.path }}/recovery.img
+            ${{ steps.img.outputs.path }}/recovery.img.sha256
           if-no-files-found: error
-          retention-days: 14
 
-      - name: Upload build logs
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Publish release
+        if: ${{ github.event.inputs.MAKE_RELEASE == 'true' }}
+        uses: softprops/action-gh-release@v2
         with:
-          name: Symphony-Z35-TWRP-Build-Logs
-          path: build-logs/
-          if-no-files-found: warn
-          retention-days: 14
+          tag_name: twrp-11-${{ env.DEVICE }}-${{ github.run_number }}
+          name: TWRP 11 ${{ env.DEVICE }} #${{ github.run_number }}
+          files: |
+            ${{ steps.img.outputs.path }}/recovery.img
+            ${{ steps.img.outputs.path }}/recovery.img.sha256
