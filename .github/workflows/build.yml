@@ -70,7 +70,7 @@ jobs:
         run: |
           URL="${{ github.event.inputs.DEVICE_TREE_URL }}"
           BRANCH="${{ github.event.inputs.DEVICE_TREE_BRANCH }}"
-          [ -z "$URL" ] && URL="https://github.com/auritrah-stack/bhj"
+          [ -z "$URL" ] && URL="https://github.com/auritrah-stack/OrangeFox"
           if [ -n "$BRANCH" ]; then
             git clone --depth=1 -b "$BRANCH" "$URL" ~/twrp/device/${VENDOR}/${DEVICE}
           else
